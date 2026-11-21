@@ -1,0 +1,78 @@
+using System.Text;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using TooGoodToGo.Identity.Auth;
+using TooGoodToGo.Identity.Configuration;
+using TooGoodToGo.Identity.Persistence;
+using TooGoodToGo.Identity.Sms;
+
+namespace TooGoodToGo.Identity;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddIdentityModule(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddDbContext<IdentityDbContext>(o =>
+            o.UseNpgsql(config.GetConnectionString("Default"),
+                n => n.MigrationsHistoryTable("__ef_migrations", IdentityDbContext.Schema)));
+
+        services.AddOptions<OtpOptions>().Bind(config.GetSection(OtpOptions.Section))
+            .Validate(o => o.Secret.Length >= 16, "Otp:Secret must be at least 16 characters.")
+            .ValidateOnStart();
+        services.AddOptions<JwtOptions>().Bind(config.GetSection(JwtOptions.Section))
+            .Validate(o => o.Secret.Length >= 32, "Jwt:Secret must be at least 32 characters.")
+            .ValidateOnStart();
+        services.AddOptions<SmsOptions>().Bind(config.GetSection(SmsOptions.Section));
+
+        services.AddHealthChecks().AddDbContextCheck<IdentityDbContext>("identity-db");
+
+        services.AddSingleton(TimeProvider.System);
+
+        var provider = config[$"{SmsOptions.Section}:Provider"] ?? "Console";
+        if (provider.Equals("Nikita", StringComparison.OrdinalIgnoreCase))
+            services.AddHttpClient<ISmsSender, NikitaSmsSender>(c => c.Timeout = TimeSpan.FromSeconds(10));
+        else
+            services.AddScoped<ISmsSender, ConsoleSmsSender>();
+
+        services.AddScoped<OtpService>();
+        services.AddSingleton<TokenService>();
+        services.AddScoped<AuthService>();
+
+        // Controllers of this module are picked up by the host's MVC; enums go over the wire as strings.
+        services.AddControllers()
+            .AddApplicationPart(typeof(DependencyInjection).Assembly)
+            .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<JwtOptions>>((o, jwt) =>
+            {
+                o.MapInboundClaims = false;
+                o.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidIssuer = jwt.Value.Issuer,
+                    ValidAudience = jwt.Value.Audience,
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Value.Secret)),
+                    ValidateIssuerSigningKey = true,
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                    NameClaimType = "sub",
+                    RoleClaimType = "role",
+                };
+            });
+        services.AddAuthorization();
+        return services;
+    }
+
+    /// <summary>Applies pending EF migrations. Call at startup when Database:MigrateOnStartup is true.</summary>
+    public static async Task MigrateIdentityAsync(this IApplicationBuilder app)
+    {
+        using var scope = app.ApplicationServices.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().Database.MigrateAsync();
+    }
+}

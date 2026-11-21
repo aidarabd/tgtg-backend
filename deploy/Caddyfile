@@ -1,0 +1,5 @@
+# SITE_ADDRESS is ":80" (plain HTTP by IP) or a domain name (automatic HTTPS). See deploy/.env.example.
+{$SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy api:8080
+}

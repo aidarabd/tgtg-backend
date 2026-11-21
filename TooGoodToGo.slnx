@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TooGoodToGo.Api/TooGoodToGo.Api.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/TooGoodToGo.Identity/TooGoodToGo.Identity.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TooGoodToGo.Identity.Tests/TooGoodToGo.Identity.Tests.csproj" />
+  </Folder>
+</Solution>

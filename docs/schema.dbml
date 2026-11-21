@@ -1,0 +1,1014 @@
+// Too Good To Go (без Surprise Bag) - PostgreSQL schema
+// Модули: Identity, Partners, Catalog, Cart, Order, Inventory, Delivery, Payment, Monetization, Notification, Support, Platform
+
+Enum user_role {
+  BUYER [note: 'Покупатель']
+  SELLER [note: 'Продавец (партнёр)']
+  SELLER_STAFF [note: 'Сотрудник продавца']
+  COURIER [note: 'Курьер']
+  ADMIN [note: 'Администратор платформы']
+}
+
+Enum partner_status {
+  PENDING [note: 'Заявка на рассмотрении']
+  APPROVED [note: 'Одобрен администратором']
+  REJECTED [note: 'Отклонён']
+  BLOCKED [note: 'Заблокирован']
+}
+
+Enum moderation_status {
+  DRAFT
+  PENDING [note: 'Ожидает модерации']
+  APPROVED
+  REJECTED
+}
+
+Enum discount_kind {
+  PERCENT [note: 'Скидка в процентах']
+  FIXED [note: 'Скидка фиксированной суммой']
+}
+
+Enum fulfillment_type {
+  PICKUP [note: 'Самовывоз']
+  DELIVERY [note: 'Доставка']
+}
+
+Enum payment_method {
+  ONLINE [note: 'Онлайн-оплата, резерв 10 минут (BR-017)']
+  ON_RECEIPT [note: 'Оплата при получении, резерв до завершения или отмены (BR-016)']
+}
+
+Enum order_status {
+  PENDING_PAYMENT [note: 'Ожидает онлайн-оплаты']
+  CONFIRMED [note: 'Заказ подтверждён']
+  ASSEMBLING [note: 'В сборке']
+  AWAITING_PARTIAL_APPROVAL [note: 'Ожидает согласования частичного выполнения (5 минут)']
+  READY [note: 'Готов к выдаче или передаче курьеру']
+  IN_DELIVERY [note: 'В доставке']
+  DELIVERY_EXCEPTION [note: 'Проблема с доставкой']
+  RETURNING [note: 'Возвращается продавцу']
+  COMPLETED [note: 'Завершён']
+  CANCELLED [note: 'Отменён (коммерческая отмена, возврат денег может ещё идти)']
+  EXPIRED [note: 'Истёк срок онлайн-оплаты']
+}
+
+Enum payment_status {
+  UNPAID
+  PROCESSING
+  PAID
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+Enum refund_status {
+  REQUESTED [note: 'Возврат инициирован']
+  PROCESSING
+  SUCCEEDED [note: 'Возврат фактически выполнен']
+  FAILED
+}
+
+Enum partial_request_status {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED [note: '5 минут истекли - заказ автоматически отменяется (BR-020)']
+}
+
+Enum reservation_status {
+  ACTIVE [note: 'Атомарный резерв создан']
+  CONFIRMED [note: 'Заказ подтверждён']
+  EXPIRED [note: 'Истёк срок оплаты']
+  RELEASED [note: 'Резерв снят, количество возвращено в продажу']
+  CONSUMED [note: 'Товар продан и передан']
+}
+
+Enum movement_type {
+  RESERVE
+  RELEASE
+  CONSUME
+  RECEIPT [note: 'Поступление / ручное изменение остатка продавцом']
+  WRITE_OFF [note: 'Списание: повреждение, утеря, срок годности']
+  RETURN_TO_STOCK [note: 'Возврат в продажу после проверки']
+  ADJUSTMENT [note: 'Корректировка учёта']
+}
+
+Enum inspection_result {
+  RESELLABLE [note: 'Пригоден для повторной продажи (BR-023)']
+  DAMAGED
+  EXPIRED
+  LOST
+}
+
+Enum delivery_status {
+  CREATED
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  FAILED_ATTEMPT
+  REDELIVERY_PENDING
+  RETURNING
+  RETURNED
+}
+
+Enum delivery_provider_type {
+  SELLER [note: 'Продавец доставляет сам']
+  PLATFORM_COURIER [note: 'Курьер платформы']
+  EXTERNAL [note: 'Внешняя служба доставки']
+}
+
+Enum liable_party {
+  BUYER
+  SELLER
+  PLATFORM
+  COURIER
+}
+
+Enum commission_type {
+  PERCENT
+  FIXED
+}
+
+Enum notification_category {
+  ORDER
+  PAYMENT
+  DELIVERY
+  PROMO [note: 'Новые скидки в избранных заведениях']
+  SYSTEM
+}
+
+Enum ticket_status {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+// ============================ IDENTITY ===============================
+
+Table users {
+  id uuid [pk]
+  phone varchar(16) [unique, not null, note: 'Телефон в формате E.164, логин пользователя (US-001)']
+  role user_role [not null, default: 'BUYER']
+  first_name varchar(100)
+  last_name varchar(100)
+  email varchar(256)
+  is_blocked boolean [not null, default: false, note: 'Блокировка администратором']
+  created_at timestamptz [not null]
+  last_login_at timestamptz
+
+  Note: 'Все пользователи платформы. Вход без пароля, только по SMS-коду (US-002)'
+}
+
+Table otp_codes {
+  id uuid [pk]
+  phone varchar(16) [not null]
+  code_hash varchar(128) [not null, note: 'Хеш кода, сам код не хранится']
+  attempts int [not null, default: 0, note: 'Лимит попыток ввода']
+  created_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+
+  indexes {
+    (phone, created_at)
+  }
+
+  Note: 'SMS-коды подтверждения. Не связаны с users: при первом входе пользователя ещё нет'
+}
+
+Table refresh_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  token_hash varchar(128) [unique, not null]
+  device_id varchar(128)
+  device_name varchar(128)
+  created_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz [note: 'Выход из аккаунта (US-005)']
+  replaced_by_token_id uuid [note: 'Ротация токена, обнаружение повторного использования']
+
+  Note: 'Сессии пользователей по устройствам'
+}
+
+Table user_addresses {
+  id uuid [pk]
+  user_id uuid [not null]
+  label_id uuid [note: 'Метка адреса из справочника (Дом, Работа, Другое)']
+  custom_label varchar(64) [note: 'Своё название, если выбрано Другое']
+  address_line varchar(512) [not null]
+  lat decimal(9,6)
+  lng decimal(9,6)
+  entrance_comment varchar(512) [note: 'Комментарий для курьера']
+  is_default boolean [not null, default: false]
+
+  Note: 'Сохранённые адреса доставки покупателя'
+}
+
+Table address_labels {
+  id uuid [pk]
+  code varchar(32) [unique, not null, note: 'Код метки: HOME, WORK, OTHER']
+  name varchar(64) [not null, note: 'Название для показа: Дом, Работа, Другое']
+  sort_order int [not null, default: 0]
+  is_active boolean [not null, default: true]
+
+  Note: 'Справочник меток адресов доставки'
+}
+
+Table device_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  platform varchar(16) [not null, note: 'ANDROID / IOS']
+  push_token varchar(512) [unique, not null, note: 'FCM-токен']
+  created_at timestamptz [not null]
+
+  Note: 'Устройства для push-уведомлений'
+}
+
+Ref: refresh_tokens.user_id > users.id
+Ref: user_addresses.user_id > users.id
+Ref: user_addresses.label_id > address_labels.id
+Ref: device_tokens.user_id > users.id
+
+// ============================= PARTNERS ==============================
+
+Table partners {
+  id uuid [pk]
+  owner_user_id uuid [not null]
+  legal_name varchar(256) [not null]
+  tax_id varchar(64)
+  status partner_status [not null, default: 'PENDING']
+  reviewed_by uuid [note: 'Администратор, рассмотревший заявку']
+  reviewed_at timestamptz
+  rejection_reason text
+  created_at timestamptz [not null]
+
+  Note: 'Партнёр (юр. лицо / бренд). Заявка на регистрацию и её рассмотрение администратором'
+}
+
+Table stores {
+  id uuid [pk]
+  partner_id uuid [not null]
+  name varchar(256) [not null]
+  description text
+  address varchar(512) [not null]
+  city varchar(128) [not null]
+  district varchar(128)
+  lat decimal(9,6) [not null]
+  lng decimal(9,6) [not null]
+  phone varchar(32)
+  pickup_retention_minutes int [note: 'Срок хранения заказа при самовывозе, задаёт продавец (BR-021). Нужны min/max']
+  delivery_enabled boolean [not null, default: false, note: 'Включена ли доставка (US-075)']
+  self_delivery_fee decimal(12,2) [note: 'Стоимость доставки, если продавец доставляет сам (US-077)']
+  is_active boolean [not null, default: true]
+
+  indexes {
+    (city, district)
+  }
+
+  Note: 'Торговая точка. В одном заказе только товары одной точки (BR-024)'
+}
+
+Table store_working_hours {
+  id uuid [pk]
+  store_id uuid [not null]
+  weekday smallint [not null, note: '1..7']
+  open_time time [not null]
+  close_time time [not null]
+
+  Note: 'График работы заведения (US-018)'
+}
+
+Table store_staff {
+  id uuid [pk]
+  store_id uuid [not null]
+  user_id uuid [not null]
+  role user_role [not null, note: 'SELLER или SELLER_STAFF']
+
+  indexes {
+    (store_id, user_id) [unique]
+  }
+
+  Note: 'Сотрудники и владельцы, привязанные к торговой точке'
+}
+
+Table couriers {
+  id uuid [pk]
+  user_id uuid [unique, not null]
+  partner_id uuid [note: 'Курьер продавца; NULL - курьер платформы']
+  is_active boolean [not null, default: true]
+
+  Note: 'Курьеры (Should, этап доставки)'
+}
+
+Ref: partners.owner_user_id > users.id
+Ref: stores.partner_id > partners.id
+Ref: store_working_hours.store_id > stores.id
+Ref: store_staff.store_id > stores.id
+Ref: store_staff.user_id > users.id
+Ref: couriers.user_id - users.id
+Ref: couriers.partner_id > partners.id
+
+// ============================== CATALOG ==============================
+
+Table categories {
+  id uuid [pk]
+  parent_id uuid [note: 'Многоуровневый справочник (US-101)']
+  name varchar(128) [not null]
+  sort_order int [not null, default: 0]
+  is_active boolean [not null, default: true]
+
+  Note: 'Универсальный справочник категорий'
+}
+
+Table category_attributes {
+  id uuid [pk]
+  category_id uuid [not null]
+  name varchar(128) [not null]
+  data_type varchar(32) [not null, note: 'TEXT, NUMBER, BOOL, ENUM']
+  is_required boolean [not null, default: false]
+
+  Note: 'Характеристики товара, зависящие от категории (US-102)'
+}
+
+Table discount_types {
+  id uuid [pk]
+  code varchar(64) [unique, not null, note: 'Например: EXPIRING, SEASONAL, CLEARANCE, LAST_ITEMS']
+  name varchar(128) [not null]
+
+  Note: 'Типы скидок - причина снижения цены (US-103, US-106)'
+}
+
+Table products {
+  id uuid [pk]
+  store_id uuid [not null]
+  category_id uuid [not null]
+  name varchar(256) [not null]
+  description text
+  moderation_status moderation_status [not null, default: 'PENDING']
+  moderated_by uuid
+  is_hidden boolean [not null, default: false, note: 'Временно снят с продажи (US-045)']
+  created_at timestamptz [not null]
+
+  indexes {
+    store_id
+    category_id
+  }
+
+  Note: 'Карточка товара. Покупатель видит конкретный товар, не сюрприз-пакет'
+}
+
+Table product_images {
+  id uuid [pk]
+  product_id uuid [not null]
+  url varchar(1024) [not null]
+  sort_order int [not null, default: 0]
+}
+
+Table product_attribute_values {
+  product_id uuid [not null]
+  attribute_id uuid [not null]
+  value text [not null]
+
+  indexes {
+    (product_id, attribute_id) [pk]
+  }
+}
+
+Table skus {
+  id uuid [pk]
+  product_id uuid [not null]
+  name varchar(128) [note: 'Вариант: размер, цвет (US-107)']
+  original_price decimal(12,2) [not null, note: 'Первоначальная цена']
+  discount_type_id uuid
+  discount_kind discount_kind [not null]
+  discount_value decimal(12,2) [not null, note: 'Процент или сумма']
+  sale_price decimal(12,2) [not null, note: 'Цена со скидкой; считает сервер']
+  offer_starts_at timestamptz [not null, note: 'Период действия скидки (US-104)']
+  offer_ends_at timestamptz [not null, note: 'Показывается покупателю (US-014)']
+  is_active boolean [not null, default: true]
+
+  indexes {
+    product_id
+    offer_ends_at
+  }
+
+  Note: 'Торговая позиция (SKU) - единица продажи, цены и остатка. CHECK sale_price <= original_price'
+}
+
+Table favorite_products {
+  user_id uuid [not null]
+  product_id uuid [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, product_id) [pk]
+  }
+}
+
+Table favorite_stores {
+  user_id uuid [not null]
+  store_id uuid [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, store_id) [pk]
+  }
+
+  Note: 'По ним рассылаются уведомления о новых скидках'
+}
+
+Ref: categories.parent_id > categories.id
+Ref: category_attributes.category_id > categories.id
+Ref: products.store_id > stores.id
+Ref: products.category_id > categories.id
+Ref: product_images.product_id > products.id
+Ref: product_attribute_values.product_id > products.id
+Ref: product_attribute_values.attribute_id > category_attributes.id
+Ref: skus.product_id > products.id
+Ref: skus.discount_type_id > discount_types.id
+Ref: favorite_products.user_id > users.id
+Ref: favorite_products.product_id > products.id
+Ref: favorite_stores.user_id > users.id
+Ref: favorite_stores.store_id > stores.id
+
+// =============================== CART ================================
+
+Table carts {
+  id uuid [pk]
+  user_id uuid [unique, not null]
+  store_id uuid [note: 'Корзина содержит товары только одной точки (BR-024)']
+  updated_at timestamptz [not null]
+}
+
+Table cart_items {
+  id uuid [pk]
+  cart_id uuid [not null]
+  sku_id uuid [not null]
+  qty int [not null, note: 'CHECK qty > 0']
+
+  indexes {
+    (cart_id, sku_id) [unique]
+  }
+
+  Note: 'Позиции корзины. Цены не хранятся, сервер считает при оформлении'
+}
+
+Ref: carts.user_id - users.id
+Ref: carts.store_id > stores.id
+Ref: cart_items.cart_id > carts.id
+Ref: cart_items.sku_id > skus.id
+
+// ============================== ORDERS ===============================
+
+Table orders {
+  id uuid [pk]
+  number varchar(32) [unique, not null, note: 'Номер заказа для покупателя (US-026)']
+  buyer_id uuid [not null]
+  store_id uuid [not null]
+  status order_status [not null]
+  payment_method payment_method [not null]
+  payment_status payment_status [not null, default: 'UNPAID', note: 'Статус платежа хранится отдельно от статуса заказа']
+  fulfillment_type fulfillment_type [not null]
+  items_total decimal(12,2) [not null]
+  discount_total decimal(12,2) [not null, default: 0, note: 'Размер экономии (US-023)']
+  delivery_fee decimal(12,2) [not null, default: 0]
+  commission_amount decimal(12,2) [not null, default: 0, note: 'Комиссия платформы (US-097)']
+  grand_total decimal(12,2) [not null]
+  pickup_from timestamptz [note: 'Выбранное окно самовывоза (US-024)']
+  pickup_to timestamptz
+  pickup_deadline timestamptz [note: 'Конец срока хранения (BR-021)']
+  pickup_code varchar(64) [note: 'QR / код выдачи']
+  payment_expires_at timestamptz [note: 'created_at + 10 минут, только ONLINE']
+  delivery_address_snapshot jsonb [note: 'Снимок адреса на момент заказа']
+  version int [not null, default: 1, note: 'Оптимистичная блокировка']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (buyer_id, created_at)
+    (store_id, status)
+    (status, payment_expires_at)
+  }
+
+  Note: 'Заголовок заказа. Владелец жизненного цикла - Order Management. Суммы и время резерва считает только сервер'
+}
+
+Table order_items {
+  id uuid [pk]
+  order_id uuid [not null]
+  sku_id uuid [not null]
+  name_snapshot varchar(256) [not null]
+  ordered_qty int [not null]
+  fulfilled_qty int [not null, default: 0, note: 'После частичного выполнения']
+  unit_price decimal(12,2) [not null]
+  discount_amount decimal(12,2) [not null, default: 0]
+
+  Note: 'Позиции заказа со снимком цены'
+}
+
+Table order_status_history {
+  id uuid [pk]
+  order_id uuid [not null]
+  from_status order_status
+  to_status order_status [not null]
+  actor_id uuid [note: 'NULL = система']
+  reason varchar(512)
+  created_at timestamptz [not null]
+
+  Note: 'История статусов (аудит)'
+}
+
+Table partial_fulfillment_requests {
+  id uuid [pk]
+  order_id uuid [not null]
+  status partial_request_status [not null, default: 'PENDING']
+  proposed_total decimal(12,2) [not null]
+  expires_at timestamptz [not null, note: 'created_at + 5 минут (BR-019)']
+  version int [not null, default: 1]
+  created_by uuid [not null]
+
+  Note: 'Предложение частичного выполнения при нехватке товара (BR-015)'
+}
+
+Table partial_fulfillment_items {
+  request_id uuid [not null]
+  order_item_id uuid [not null]
+  proposed_qty int [not null]
+
+  indexes {
+    (request_id, order_item_id) [pk]
+  }
+}
+
+Table category_cancellation_policies {
+  id uuid [pk]
+  category_id uuid [not null]
+  allowed_stages jsonb [not null, note: 'До какого статуса можно отменять']
+  rules_json jsonb [note: 'Удерживаемые расходы']
+  effective_from timestamptz [not null]
+
+  Note: 'Политика отмены по категориям (BR-012). Открытый вопрос бизнеса'
+}
+
+Table order_cancellations {
+  id uuid [pk]
+  order_id uuid [unique, not null]
+  actor_id uuid
+  reason_code varchar(64) [not null]
+  policy_snapshot jsonb [note: 'Какая политика применялась']
+  created_at timestamptz [not null]
+}
+
+Ref: orders.buyer_id > users.id
+Ref: orders.store_id > stores.id
+Ref: order_items.order_id > orders.id
+Ref: order_items.sku_id > skus.id
+Ref: order_status_history.order_id > orders.id
+Ref: partial_fulfillment_requests.order_id > orders.id
+Ref: partial_fulfillment_items.request_id > partial_fulfillment_requests.id
+Ref: partial_fulfillment_items.order_item_id > order_items.id
+Ref: category_cancellation_policies.category_id > categories.id
+Ref: order_cancellations.order_id - orders.id
+
+// ============================= INVENTORY =============================
+
+Table inventory_balances {
+  store_id uuid [not null]
+  sku_id uuid [not null]
+  physical_qty int [not null, default: 0]
+  reserved_qty int [not null, default: 0]
+  blocked_qty int [not null, default: 0]
+  version int [not null, default: 1]
+
+  indexes {
+    (store_id, sku_id) [pk]
+  }
+
+  Note: 'Текущие остатки. CHECK: все >= 0 и physical_qty >= reserved_qty + blocked_qty. Доступно = physical - reserved - blocked'
+}
+
+Table inventory_reservations {
+  id uuid [pk]
+  order_id uuid [unique, not null]
+  status reservation_status [not null]
+  expires_at timestamptz [note: 'Для ONLINE: +10 минут. Для ON_RECEIPT: NULL']
+  created_at timestamptz [not null]
+
+  indexes {
+    (status, expires_at)
+  }
+
+  Note: 'Резерв заказа. Фоновая задача снимает просроченные резервы (US-089)'
+}
+
+Table inventory_reservation_items {
+  id uuid [pk]
+  reservation_id uuid [not null]
+  sku_id uuid [not null]
+  qty int [not null]
+  consumed_qty int [not null, default: 0]
+  released_qty int [not null, default: 0, note: 'CHECK consumed_qty + released_qty <= qty']
+}
+
+Table inventory_movements {
+  id uuid [pk, note: 'Идемпотентный идентификатор операции']
+  store_id uuid [not null]
+  sku_id uuid [not null]
+  type movement_type [not null]
+  qty int [not null]
+  reference_id uuid [note: 'Заказ, резерв или проверка']
+  created_at timestamptz [not null]
+
+  Note: 'Неизменяемый журнал движения остатков (только INSERT)'
+}
+
+Table inventory_batches {
+  id uuid [pk]
+  sku_id uuid [not null]
+  batch_number varchar(64)
+  expiry_date date [note: 'Срок годности (US-010)']
+  quantity int [not null]
+
+  Note: 'Партии и сроки годности'
+}
+
+Table inventory_inspections {
+  id uuid [pk]
+  sku_id uuid [not null]
+  order_id uuid [not null]
+  result inspection_result [not null]
+  inspected_by uuid [not null]
+  inspected_at timestamptz [not null]
+
+  Note: 'Проверка возвращённых товаров - продавец решает о повторной продаже (BR-023)'
+}
+
+Ref: inventory_balances.store_id > stores.id
+Ref: inventory_balances.sku_id > skus.id
+Ref: inventory_reservations.order_id - orders.id
+Ref: inventory_reservation_items.reservation_id > inventory_reservations.id
+Ref: inventory_reservation_items.sku_id > skus.id
+Ref: inventory_movements.sku_id > skus.id
+Ref: inventory_movements.store_id > stores.id
+Ref: inventory_batches.sku_id > skus.id
+Ref: inventory_inspections.sku_id > skus.id
+Ref: inventory_inspections.order_id > orders.id
+
+// ============================== DELIVERY =============================
+
+Table delivery_zones {
+  id uuid [pk]
+  store_id uuid [not null]
+  geometry jsonb [not null, note: 'Полигон зоны (GeoJSON) или PostGIS geography']
+  active boolean [not null, default: true]
+
+  Note: 'Зоны доставки продавца (US-076)'
+}
+
+Table delivery_rates {
+  id uuid [pk]
+  provider_type delivery_provider_type [not null]
+  zone_id uuid [not null]
+  base_fee decimal(12,2) [not null]
+  distance_fee decimal(12,2) [not null, default: 0]
+
+  Note: 'Тарифы доставки'
+}
+
+Table deliveries {
+  id uuid [pk]
+  order_id uuid [unique, not null]
+  provider_type delivery_provider_type [not null]
+  status delivery_status [not null, default: 'CREATED']
+  address_snapshot jsonb [not null]
+  fee decimal(12,2) [not null, default: 0]
+  eta_from timestamptz [note: 'Интервал доставки (US-072)']
+  eta_to timestamptz
+
+  Note: 'Доставка заказа. Максимум две попытки: первая и одна повторная (BR-022)'
+}
+
+Table delivery_attempts {
+  id uuid [pk]
+  delivery_id uuid [not null]
+  attempt_no smallint [not null, note: 'CHECK attempt_no IN (1, 2)']
+  courier_id uuid
+  status varchar(32) [not null]
+  failure_reason varchar(512)
+  attempted_at timestamptz
+
+  indexes {
+    (delivery_id, attempt_no) [unique]
+  }
+
+  Note: 'Попытки вручения. Уникальность защищает от двух параллельных повторных доставок'
+}
+
+Table delivery_events {
+  id uuid [pk]
+  delivery_id uuid [not null]
+  event_type varchar(64) [not null]
+  actor_id uuid
+  occurred_at timestamptz [not null]
+
+  Note: 'История доставки'
+}
+
+Table delivery_return_requests {
+  id uuid [pk]
+  delivery_id uuid [not null]
+  status varchar(32) [not null]
+  reason varchar(512)
+  received_at timestamptz [note: 'Продавец подтвердил получение возврата']
+}
+
+Table delivery_charge_allocations {
+  id uuid [pk]
+  attempt_id uuid [not null]
+  liable_party liable_party [not null, note: 'Определяется причиной неудачи (BR-014)']
+  amount decimal(12,2) [not null]
+  reason varchar(512)
+
+  Note: 'Кто платит за повторную доставку'
+}
+
+Ref: delivery_zones.store_id > stores.id
+Ref: delivery_rates.zone_id > delivery_zones.id
+Ref: deliveries.order_id - orders.id
+Ref: delivery_attempts.delivery_id > deliveries.id
+Ref: delivery_attempts.courier_id > couriers.id
+Ref: delivery_events.delivery_id > deliveries.id
+Ref: delivery_return_requests.delivery_id > deliveries.id
+Ref: delivery_charge_allocations.attempt_id > delivery_attempts.id
+
+// ============================== PAYMENT ==============================
+
+Table payments {
+  id uuid [pk]
+  order_id uuid [not null]
+  method payment_method [not null]
+  status payment_status [not null, default: 'UNPAID']
+  amount decimal(12,2) [not null]
+  currency char(3) [not null]
+  provider varchar(64) [note: 'Платёжный провайдер']
+  external_id varchar(128) [unique, note: 'Идентификатор у провайдера']
+  paid_at timestamptz
+  created_at timestamptz [not null]
+
+  Note: 'Платежи. Для ON_RECEIPT оплата фиксируется при выдаче или доставке'
+}
+
+Table refunds {
+  id uuid [pk]
+  payment_id uuid [not null]
+  order_id uuid [not null]
+  status refund_status [not null, default: 'REQUESTED']
+  amount decimal(12,2) [not null, note: 'Полный или частичный (частичное выполнение)']
+  reason varchar(512)
+  external_id varchar(128)
+  created_at timestamptz [not null]
+
+  Note: 'Возвраты - отдельные записи, чтобы отличать инициированный и выполненный возврат'
+}
+
+Ref: payments.order_id > orders.id
+Ref: refunds.payment_id > payments.id
+Ref: refunds.order_id > orders.id
+
+// ============================ MONETIZATION ===========================
+
+Table commission_rules {
+  id uuid [pk]
+  scope varchar(16) [not null, note: 'GLOBAL / CATEGORY / PARTNER']
+  category_id uuid
+  partner_id uuid
+  type commission_type [not null]
+  value decimal(12,4) [not null]
+  effective_from timestamptz [not null]
+
+  Note: 'Комиссия платформы: общая и индивидуальная (US-093, US-094)'
+}
+
+Table subscription_plans {
+  id uuid [pk]
+  name varchar(128) [not null]
+  monthly_price decimal(12,2) [not null]
+  features jsonb
+
+  Note: 'Тарифные планы продавцов (US-095)'
+}
+
+Table partner_subscriptions {
+  id uuid [pk]
+  partner_id uuid [not null]
+  plan_id uuid [not null]
+  starts_at timestamptz [not null]
+  ends_at timestamptz
+}
+
+Table ledger_entries {
+  id uuid [pk]
+  partner_id uuid [not null]
+  order_id uuid
+  type varchar(32) [not null, note: 'SALE, COMMISSION, REFUND, SUBSCRIPTION, DELIVERY_CHARGE, PAYOUT']
+  amount decimal(12,2) [not null, note: 'Знак показывает начисление или удержание']
+  created_at timestamptz [not null]
+
+  Note: 'История начислений и удержаний для сверки (US-099). Только INSERT'
+}
+
+Ref: commission_rules.category_id > categories.id
+Ref: commission_rules.partner_id > partners.id
+Ref: partner_subscriptions.partner_id > partners.id
+Ref: partner_subscriptions.plan_id > subscription_plans.id
+Ref: ledger_entries.partner_id > partners.id
+Ref: ledger_entries.order_id > orders.id
+
+// ============================ NOTIFICATIONS ==========================
+
+Table notifications {
+  id uuid [pk]
+  user_id uuid [not null]
+  category notification_category [not null]
+  title varchar(256) [not null]
+  body text
+  payload jsonb
+  read_at timestamptz
+  created_at timestamptz [not null]
+
+  Note: 'Уведомления: готовность заказа, истечение резерва, статус доставки, напоминание о самовывозе'
+}
+
+Table notification_preferences {
+  user_id uuid [not null]
+  category notification_category [not null]
+  push_enabled boolean [not null, default: true]
+
+  indexes {
+    (user_id, category) [pk]
+  }
+
+  Note: 'Настройка категорий уведомлений (US-063)'
+}
+
+Ref: notifications.user_id > users.id
+Ref: notification_preferences.user_id > users.id
+
+// ================================ SUPPORT ============================
+
+Table support_tickets {
+  id uuid [pk]
+  user_id uuid [not null]
+  order_id uuid
+  status ticket_status [not null, default: 'OPEN']
+  subject varchar(256) [not null]
+  description text
+  assigned_admin_id uuid
+  created_at timestamptz [not null]
+
+  Note: 'Обращения и спорные ситуации (администратор)'
+}
+
+Ref: support_tickets.user_id > users.id
+Ref: support_tickets.order_id > orders.id
+
+// ============================== PLATFORM =============================
+
+Table idempotency_keys {
+  "key" varchar(128) [pk]
+  user_id uuid
+  request_hash varchar(128) [not null]
+  response jsonb
+  created_at timestamptz [not null]
+
+  Note: 'Защита от повторных API-операций (оформление заказа, оплата)'
+}
+
+Table outbox_events {
+  id uuid [pk]
+  type varchar(128) [not null, note: 'OrderConfirmed, ReservationExpired, PaymentSucceeded...']
+  payload jsonb [not null]
+  created_at timestamptz [not null]
+  published_at timestamptz
+
+  Note: 'Transactional outbox: событие пишется в той же транзакции, что и изменение данных'
+}
+
+Table processed_events {
+  event_id uuid [not null]
+  consumer varchar(128) [not null]
+  processed_at timestamptz [not null]
+
+  indexes {
+    (event_id, consumer) [pk]
+  }
+
+  Note: 'Учёт обработанных событий (идемпотентные подписчики)'
+}
+
+Table audit_log {
+  id uuid [pk]
+  actor_id uuid [note: 'NULL = система']
+  action varchar(128) [not null]
+  entity_type varchar(64) [not null]
+  entity_id uuid
+  data jsonb
+  created_at timestamptz [not null]
+
+  indexes {
+    (entity_type, entity_id)
+  }
+
+  Note: 'Журнал действий пользователей и системы. Только INSERT'
+}
+
+// ============================ TABLE GROUPS ===========================
+
+TableGroup identity {
+  users
+  otp_codes
+  refresh_tokens
+  user_addresses
+  address_labels
+  device_tokens
+}
+
+TableGroup partners_group {
+  partners
+  stores
+  store_working_hours
+  store_staff
+  couriers
+}
+
+TableGroup catalog {
+  categories
+  category_attributes
+  discount_types
+  products
+  product_images
+  product_attribute_values
+  skus
+  favorite_products
+  favorite_stores
+}
+
+TableGroup cart {
+  carts
+  cart_items
+}
+
+TableGroup order_management {
+  orders
+  order_items
+  order_status_history
+  partial_fulfillment_requests
+  partial_fulfillment_items
+  category_cancellation_policies
+  order_cancellations
+}
+
+TableGroup inventory {
+  inventory_balances
+  inventory_reservations
+  inventory_reservation_items
+  inventory_movements
+  inventory_batches
+  inventory_inspections
+}
+
+TableGroup delivery {
+  delivery_zones
+  delivery_rates
+  deliveries
+  delivery_attempts
+  delivery_events
+  delivery_return_requests
+  delivery_charge_allocations
+}
+
+TableGroup payment {
+  payments
+  refunds
+}
+
+TableGroup monetization {
+  commission_rules
+  subscription_plans
+  partner_subscriptions
+  ledger_entries
+}
+
+TableGroup notifications_group {
+  notifications
+  notification_preferences
+}
+
+TableGroup platform {
+  support_tickets
+  idempotency_keys
+  outbox_events
+  processed_events
+  audit_log
+}

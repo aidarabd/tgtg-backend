@@ -1,0 +1,65 @@
+# Запуск на сервере:  docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+name: toogoodtogo
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: toogoodtogo
+      POSTGRES_USER: toogoodtogo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toogoodtogo -d toogoodtogo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # порт базы НЕ публикуется наружу: к ней может подключиться только api внутри сети compose
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: Host=db;Port=5432;Database=toogoodtogo;Username=toogoodtogo;Password=${DB_PASSWORD}
+      Jwt__Secret: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      Otp__Secret: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
+      Sms__Provider: ${SMS_PROVIDER:-Console}
+      Sms__Nikita__Login: ${NIKITA_LOGIN:-}
+      Sms__Nikita__Password: ${NIKITA_PASSWORD:-}
+      Sms__Nikita__Sender: ${NIKITA_SENDER:-}
+      Sms__Nikita__Test: ${NIKITA_TEST:-true}
+      Database__MigrateOnStartup: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # ":80" = только HTTP по IP-адресу. Когда купите домен, поставьте SITE_ADDRESS=api.example.com, и Caddy сам получит HTTPS.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

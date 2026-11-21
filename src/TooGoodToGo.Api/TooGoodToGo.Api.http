@@ -1,0 +1,60 @@
+@host = http://localhost:5176
+@accessToken = paste-access-token
+@refreshToken = paste-refresh-token
+
+### 1. Request SMS code (in Development the code is written to the API log)
+POST {{host}}/api/auth/otp/request
+Content-Type: application/json
+
+{ "phone": "+996555123456" }
+
+### 2. Verify code -> tokens
+POST {{host}}/api/auth/otp/verify
+Content-Type: application/json
+
+{ "phone": "+996555123456", "code": "123456", "deviceId": "dev-1", "deviceName": "Pixel 8" }
+
+### 3. Refresh (rotates the refresh token)
+POST {{host}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshToken}}" }
+
+### 4. Logout
+POST {{host}}/api/auth/logout
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshToken}}" }
+
+### Profile
+GET {{host}}/api/users/me
+Authorization: Bearer {{accessToken}}
+
+###
+PATCH {{host}}/api/users/me
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "firstName": "Aidar", "lastName": "A", "email": "a@example.com" }
+
+### Address labels
+GET {{host}}/api/address-labels
+Authorization: Bearer {{accessToken}}
+
+### Addresses
+GET {{host}}/api/users/me/addresses
+Authorization: Bearer {{accessToken}}
+
+###
+POST {{host}}/api/users/me/addresses
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "labelId": "5f0c6a52-0000-4000-8000-000000000001", "addressLine": "Chui 1", "lat": 43.2, "lng": 76.9, "isDefault": true }
+
+### Push device
+PUT {{host}}/api/users/me/device-tokens
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "platform": "Android", "pushToken": "fcm-token" }
