@@ -24,12 +24,14 @@ app.UseForwardedHeaders();
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     await app.MigrateIdentityAsync();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("OpenApi:Enabled"))
 {
     app.MapOpenApi();
     app.MapScalarApiReference();
-    app.UseHttpsRedirection(); // in production TLS is terminated by the proxy
 }
+
+if (app.Environment.IsDevelopment())
+    app.UseHttpsRedirection(); // in production TLS is terminated by the proxy
 
 app.UseAuthentication();
 app.UseAuthorization();

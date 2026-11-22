@@ -27,6 +27,7 @@ services:
       db:
         condition: service_healthy
     environment:
+      ASPNETCORE_ENVIRONMENT: ${APP_ENVIRONMENT:-Production}
       ConnectionStrings__Default: Host=db;Port=5432;Database=toogoodtogo;Username=toogoodtogo;Password=${DB_PASSWORD}
       Jwt__Secret: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
       Otp__Secret: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
@@ -36,6 +37,7 @@ services:
       Sms__Nikita__Sender: ${NIKITA_SENDER:-}
       Sms__Nikita__Test: ${NIKITA_TEST:-true}
       Database__MigrateOnStartup: "true"
+      OpenApi__Enabled: ${OPENAPI_ENABLED:-false}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
       interval: 15s
