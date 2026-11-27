@@ -33,19 +33,28 @@ public sealed class NikitaSmsSender(HttpClient http, IOptions<SmsOptions> option
         if (!response.IsSuccessStatusCode)
             throw new SmsSendException($"Nikita SMS HTTP {(int)response.StatusCode}");
 
-        // Response: <response><status>0</status>...</response>; 0 = accepted.
-        var status = ParseStatus(body);
-        if (status != "0")
-        {
-            logger.LogError("Nikita SMS rejected the message, status {Status}", status);
-            throw new SmsSendException($"Nikita SMS status {status}");
-        }
+        // Response: <response xmlns="http://Giper.mobi/schema/Message"><status>0</status>...</response>.
+        // 0 = accepted for sending; 11 = valid but not sent or charged because <test>1</test> was set.
+        var (status, error) = ParseResponse(body);
+        if (status == "0" || (_o.Test && status == "11")) return;
+
+        logger.LogError("Nikita SMS rejected the message, status {Status}: {Error}", status, error);
+        throw new SmsSendException($"Nikita SMS status {status}");
     }
 
-    private static string? ParseStatus(string body)
+    /// <summary>Reads status and the optional error text, ignoring the XML namespace Nikita puts on the response.</summary>
+    private static (string? Status, string? Error) ParseResponse(string body)
     {
-        try { return XDocument.Parse(body).Root?.Element("status")?.Value.Trim(); }
-        catch { return null; }
+        try
+        {
+            var root = XDocument.Parse(body).Root;
+            string? Get(string name) => root?.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+            return (Get("status"), Get("message"));
+        }
+        catch (System.Xml.XmlException)
+        {
+            return (null, null);
+        }
     }
 
     private static string NewMessageId() =>
