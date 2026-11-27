@@ -1,34 +1,19 @@
 # Запуск на сервере:  docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+# PostgreSQL установлен прямо на сервер (не в Docker), см. deploy/README.md, шаг 7.
 name: toogoodtogo
 
 services:
-  db:
-    image: postgres:17
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: toogoodtogo
-      POSTGRES_USER: toogoodtogo
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in deploy/.env}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U toogoodtogo -d toogoodtogo"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    # порт базы НЕ публикуется наружу: к ней может подключиться только api внутри сети compose
-
   api:
     build:
       context: ..
       dockerfile: Dockerfile
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
+    # host.docker.internal = сам сервер, где работает PostgreSQL
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       ASPNETCORE_ENVIRONMENT: ${APP_ENVIRONMENT:-Production}
-      ConnectionStrings__Default: Host=db;Port=5432;Database=toogoodtogo;Username=toogoodtogo;Password=${DB_PASSWORD}
+      ConnectionStrings__Default: Host=${DB_HOST:-host.docker.internal};Port=5432;Database=toogoodtogo;Username=toogoodtogo;Password=${DB_PASSWORD:?set DB_PASSWORD in deploy/.env}
       Jwt__Secret: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
       Otp__Secret: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
       Sms__Provider: ${SMS_PROVIDER:-Console}
@@ -62,6 +47,5 @@ services:
       - caddy_config:/config
 
 volumes:
-  pgdata:
   caddy_data:
   caddy_config:

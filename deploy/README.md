@@ -1,7 +1,7 @@
 # Деплой на сервер (Hetzner + Docker Compose)
 
-Что получится: один сервер, на нём три контейнера: **api** (ваш ASP.NET), **db** (PostgreSQL) и **caddy** (принимает запросы из интернета).
-Порт базы наружу не открыт. Всё можно удалить и создать заново, ничего необратимого здесь нет.
+Что получится: один сервер, на нём **PostgreSQL** (установлен прямо на сервер, не в Docker) и два контейнера: **api** (ваш ASP.NET) и **caddy** (принимает запросы из интернета).
+Порт базы наружу не открыт: к ней подключаются только сам сервер (`localhost:5432`) и контейнеры Docker. Всё можно удалить и создать заново, ничего необратимого здесь нет.
 
 ## Шаг 1. Ключ для входа на сервер (на вашем компьютере, один раз)
 
@@ -77,6 +77,25 @@ openssl rand -hex 24   # OTP_SECRET
 ```
 Остальное можно оставить как есть: `SMS_PROVIDER=Console` значит, что коды пишутся в лог, а не отправляются.
 
+### Установка PostgreSQL (на сервере)
+```bash
+apt-get update && apt-get install -y postgresql
+cd /tmp
+PW=$(grep -E '^DB_PASSWORD=' /opt/tgtg/deploy/.env | cut -d= -f2-)
+sudo -u postgres psql -v pw="$PW" <<< "CREATE ROLE toogoodtogo LOGIN PASSWORD :'pw';"
+sudo -u postgres createdb -O toogoodtogo toogoodtogo
+```
+Разрешите подключение из контейнеров Docker (сеть `172.16.0.0/12`), но не из интернета
+(`18` замените на установленную версию, см. `pg_lsclusters`):
+```bash
+echo "listen_addresses = '*'" > /etc/postgresql/18/main/conf.d/tgtg.conf
+echo "host toogoodtogo toogoodtogo 172.16.0.0/12 scram-sha-256  # tgtg-docker" >> /etc/postgresql/18/main/pg_hba.conf
+ufw allow from 172.16.0.0/12 to any port 5432 proto tcp comment 'postgres from docker'
+systemctl restart postgresql
+```
+Порт 5432 из интернета остаётся закрытым (ufw его не разрешает). Подключиться к базе на сервере: `sudo -u postgres psql toogoodtogo`
+или `psql -h localhost -U toogoodtogo toogoodtogo`. С вашего компьютера (DataGrip и т. п.) используйте SSH-туннель к серверу и `localhost:5432`.
+
 ## Шаг 8. Запуск
 
 ```bash
@@ -84,7 +103,7 @@ cd /opt/tgtg
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
 docker compose -f deploy/docker-compose.prod.yml ps
 ```
-Все три сервиса должны быть в статусе `running`. Проверка с вашего компьютера:
+Оба сервиса (`api`, `caddy`) должны быть в статусе `running`. Проверка с вашего компьютера:
 ```bash
 curl -i http://<IP-адрес>/
 ```
@@ -97,11 +116,11 @@ docker compose -f deploy/docker-compose.prod.yml logs --tail=100 api
 ```
 
 ## Обновление после изменений в коде
-Повторите шаг 6 (rsync) и шаг 8 (`up -d --build`). Данные базы сохраняются в Docker-томе `pgdata`.
+Повторите шаг 6 (rsync) и шаг 8 (`up -d --build`). Данные базы хранятся в PostgreSQL на сервере (`/var/lib/postgresql`), Docker их не трогает.
 
 ## Бэкап базы
 ```bash
-bash deploy/backup.sh      # создаёт файл в backups/
+bash deploy/backup.sh      # создаёт файл в backups/ (запускать от root)
 ```
 Чтобы запускалось само каждый день в 03:00:
 ```bash
@@ -117,5 +136,5 @@ bash deploy/backup.sh      # создаёт файл в backups/
 ## Если хочется «всё с нуля»
 В консоли Hetzner удалите сервер и создайте новый. Бэкап базы позволит восстановиться:
 ```bash
-docker compose -f deploy/docker-compose.prod.yml exec -T db pg_restore -U toogoodtogo -d toogoodtogo --clean < backups/<файл>.dump
+sudo -u postgres pg_restore -d toogoodtogo --clean --if-exists < backups/<файл>.dump
 ```
