@@ -36,15 +36,34 @@ public sealed class AuthServiceTests
         return await NewOtp(db).RequestAsync(phone);
     }
 
-    private async Task<AuthResponse> Login(string phone = Phone)
+    /// <summary>Logs in with the role, registering it with the same code when the phone does not have it yet.</summary>
+    private async Task<AuthResponse> Login(string phone = Phone, UserRole role = UserRole.Buyer)
     {
         Assert.Equal(OtpRequestResult.Sent, (await RequestCode(phone)).Result);
         var (auth, _) = NewAuth();
-        var r = await auth.VerifyOtpAsync(phone, _sms.LastCode, "dev-1", "Pixel", default);
+        var r = await auth.LoginAsync(phone, _sms.LastCode, role, "dev-1", "Pixel", default);
+        if (r.Status is VerifyStatus.UserNotFound or VerifyStatus.RoleNotRegistered)
+            r = await NewAuth().Auth.RegisterAsync(Reg(phone, _sms.LastCode, role));
         Assert.Equal(VerifyStatus.Success, r.Status);
         _time.Advance(_otp.ResendInterval + TimeSpan.FromSeconds(1));
         return r.Response!;
     }
+
+    private static RegisterRequest Reg(string phone, string code, UserRole role, string? firstName = null) =>
+        new(phone, code, role, firstName, null, null, "dev-1", "Pixel");
+
+    private async Task SeedUser(string phone = Phone)
+    {
+        await using var db = NewDb();
+        var user = new User { Phone = phone };
+        user.Roles.Add(new UserRoleAssignment { UserId = user.Id, Role = UserRole.Buyer });
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+    }
+
+    private static string[] RoleClaims(AuthResponse r) =>
+        new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(r.AccessToken).Claims
+            .Where(c => c.Type == "role").Select(c => c.Value).Order().ToArray();
 
     // ---- requesting codes
 
@@ -79,6 +98,7 @@ public sealed class AuthServiceTests
     [Fact]
     public async Task Only_the_newest_code_is_valid()
     {
+        await SeedUser();
         await RequestCode();
         var oldCode = _sms.LastCode;
         _time.Advance(TimeSpan.FromSeconds(61));
@@ -87,8 +107,8 @@ public sealed class AuthServiceTests
 
         var (auth, _) = NewAuth();
         if (oldCode != newCode)
-            Assert.Equal(VerifyStatus.Invalid, (await auth.VerifyOtpAsync(Phone, oldCode, null, null)).Status);
-        Assert.Equal(VerifyStatus.Success, (await auth.VerifyOtpAsync(Phone, newCode, null, null)).Status);
+            Assert.Equal(VerifyStatus.Invalid, (await auth.LoginAsync(Phone, oldCode, UserRole.Buyer, null, null)).Status);
+        Assert.Equal(VerifyStatus.Success, (await auth.LoginAsync(Phone, newCode, UserRole.Buyer, null, null)).Status);
     }
 
     [Fact]
@@ -112,25 +132,152 @@ public sealed class AuthServiceTests
     // ---- verifying codes
 
     [Fact]
-    public async Task Verify_creates_buyer_on_first_login_and_reuses_user_next_time()
+    public async Task Login_does_not_create_users_and_keeps_the_code_for_registration()
     {
-        var first = await Login();
-        Assert.True(first.IsNewUser);
-        Assert.Equal("Buyer", first.User.Role);
-        Assert.Equal(Phone, first.User.Phone);
+        await RequestCode();
+        var code = _sms.LastCode;
 
-        var second = await Login();
-        Assert.False(second.IsNewUser);
-        Assert.Equal(first.User.Id, second.User.Id);
+        Assert.Equal(VerifyStatus.UserNotFound, (await NewAuth().Auth.LoginAsync(Phone, code, UserRole.Buyer, null, null)).Status);
+        await using (var db = NewDb()) Assert.Empty(db.Users);
+
+        var reg = await NewAuth().Auth.RegisterAsync(Reg(Phone, code, UserRole.Courier, "Aidar"));
+        Assert.Equal(VerifyStatus.Success, reg.Status);
+        Assert.True(reg.Response!.IsNewUser);
+        Assert.Equal([UserRole.Courier], reg.Response.User.Roles);
+        Assert.Equal("Aidar", reg.Response.User.FirstName);
+        Assert.Equal(Phone, reg.Response.User.Phone);
+
+        // the code is used up by registration
+        Assert.Equal(VerifyStatus.Invalid, (await NewAuth().Auth.LoginAsync(Phone, code, UserRole.Buyer, null, null)).Status);
+
+        _time.Advance(_otp.ResendInterval + TimeSpan.FromSeconds(1));
+        var next = await Login(role: UserRole.Courier);
+        Assert.False(next.IsNewUser);
+        Assert.Equal(reg.Response.User.Id, next.User.Id);
+        Assert.Equal([UserRole.Courier], next.User.Roles);
+    }
+
+    [Fact]
+    public async Task Unknown_phone_with_a_wrong_code_is_just_invalid()
+    {
+        await RequestCode();
+        var wrong = _sms.LastCode == "000000" ? "111111" : "000000";
+        Assert.Equal(VerifyStatus.Invalid, (await NewAuth().Auth.LoginAsync(Phone, wrong, UserRole.Buyer, null, null)).Status);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Buyer)]
+    [InlineData(UserRole.Seller)]
+    [InlineData(UserRole.Courier)]
+    public async Task Register_creates_user_with_the_chosen_role(UserRole role)
+    {
+        await RequestCode();
+        var r = await NewAuth().Auth.RegisterAsync(Reg(Phone, _sms.LastCode, role));
+        Assert.Equal(VerifyStatus.Success, r.Status);
+
+        Assert.Equal([role.ToString()], RoleClaims(r.Response!));
+        await using var db = NewDb();
+        Assert.Equal(role, (await db.UserRoles.SingleAsync()).Role);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Admin)]
+    [InlineData(UserRole.SellerStaff)]
+    public async Task Register_refuses_roles_that_are_granted_not_chosen(UserRole role)
+    {
+        await RequestCode();
+        var code = _sms.LastCode;
+        Assert.Equal(VerifyStatus.RoleNotAllowed, (await NewAuth().Auth.RegisterAsync(Reg(Phone, code, role))).Status);
+        await using (var db = NewDb()) Assert.Empty(db.Users);
+
+        // the code was not spent
+        Assert.Equal(VerifyStatus.Success,
+            (await NewAuth().Auth.RegisterAsync(Reg(Phone, code, UserRole.Buyer))).Status);
+    }
+
+    [Fact]
+    public async Task Registering_a_role_the_user_has_is_refused_and_keeps_the_code_for_login()
+    {
+        var existing = await Login();
+        await RequestCode();
+        var code = _sms.LastCode;
+
+        Assert.Equal(VerifyStatus.AlreadyRegistered,
+            (await NewAuth().Auth.RegisterAsync(Reg(Phone, code, UserRole.Buyer))).Status);
+
+        var login = await NewAuth().Auth.LoginAsync(Phone, code, UserRole.Buyer, null, null);
+        Assert.Equal(VerifyStatus.Success, login.Status);
+        Assert.Equal(existing.User.Id, login.Response!.User.Id);
+    }
+
+    [Fact]
+    public async Task One_phone_can_have_several_roles_on_one_account()
+    {
+        await RequestCode();
+        var buyer = await NewAuth().Auth.RegisterAsync(Reg(Phone, _sms.LastCode, UserRole.Buyer, "Aidar"));
+        Assert.Equal(VerifyStatus.Success, buyer.Status);
+
+        // the courier app: no Courier role yet, the code is kept for sign-up
+        _time.Advance(_otp.ResendInterval + TimeSpan.FromSeconds(1));
+        await RequestCode();
+        var code = _sms.LastCode;
+        Assert.Equal(VerifyStatus.RoleNotRegistered,
+            (await NewAuth().Auth.LoginAsync(Phone, code, UserRole.Courier, null, null)).Status);
+
+        var courier = await NewAuth().Auth.RegisterAsync(Reg(Phone, code, UserRole.Courier, "Someone else"));
+        Assert.Equal(VerifyStatus.Success, courier.Status);
+        Assert.False(courier.Response!.IsNewUser);
+        Assert.Equal(buyer.Response!.User.Id, courier.Response.User.Id);
+        Assert.Equal([UserRole.Buyer, UserRole.Courier], courier.Response.User.Roles);
+        Assert.Equal("Aidar", courier.Response.User.FirstName); // filled fields are not overwritten
+        Assert.Equal(["Buyer", "Courier"], RoleClaims(courier.Response));
+
+        // both apps log in to the same account
+        _time.Advance(_otp.ResendInterval + TimeSpan.FromSeconds(1));
+        var asBuyer = await Login(role: UserRole.Buyer);
+        var asCourier = await Login(role: UserRole.Courier);
+        Assert.Equal(asBuyer.User.Id, asCourier.User.Id);
+        await using var db = NewDb();
+        Assert.Single(db.Users);
+        Assert.Equal(2, db.UserRoles.Count());
+    }
+
+    [Fact]
+    public async Task Blocked_user_cannot_add_a_role()
+    {
+        await Login();
+        await using (var db = NewDb())
+        {
+            (await db.Users.SingleAsync()).IsBlocked = true;
+            await db.SaveChangesAsync();
+        }
+
+        await RequestCode();
+        Assert.Equal(VerifyStatus.Blocked,
+            (await NewAuth().Auth.RegisterAsync(Reg(Phone, _sms.LastCode, UserRole.Courier))).Status);
+        await using var check = NewDb();
+        Assert.Single(check.UserRoles);
+    }
+
+    [Fact]
+    public async Task Register_with_a_wrong_code_creates_nothing()
+    {
+        await RequestCode();
+        var wrong = _sms.LastCode == "000000" ? "111111" : "000000";
+        Assert.Equal(VerifyStatus.Invalid,
+            (await NewAuth().Auth.RegisterAsync(Reg(Phone, wrong, UserRole.Buyer))).Status);
+        await using var db = NewDb();
+        Assert.Empty(db.Users);
     }
 
     [Fact]
     public async Task Code_works_only_once()
     {
+        await SeedUser();
         await RequestCode();
         var (auth, _) = NewAuth();
-        Assert.Equal(VerifyStatus.Success, (await auth.VerifyOtpAsync(Phone, _sms.LastCode, null, null)).Status);
-        Assert.Equal(VerifyStatus.Invalid, (await auth.VerifyOtpAsync(Phone, _sms.LastCode, null, null)).Status);
+        Assert.Equal(VerifyStatus.Success, (await auth.LoginAsync(Phone, _sms.LastCode, UserRole.Buyer, null, null)).Status);
+        Assert.Equal(VerifyStatus.Invalid, (await auth.LoginAsync(Phone, _sms.LastCode, UserRole.Buyer, null, null)).Status);
     }
 
     [Fact]
@@ -139,7 +286,7 @@ public sealed class AuthServiceTests
         await RequestCode();
         _time.Advance(_otp.Ttl + TimeSpan.FromSeconds(1));
         var (auth, _) = NewAuth();
-        Assert.Equal(VerifyStatus.Expired, (await auth.VerifyOtpAsync(Phone, _sms.LastCode, null, null)).Status);
+        Assert.Equal(VerifyStatus.Expired, (await auth.LoginAsync(Phone, _sms.LastCode, UserRole.Buyer, null, null)).Status);
     }
 
     [Fact]
@@ -149,17 +296,17 @@ public sealed class AuthServiceTests
         var wrong = _sms.LastCode == "000000" ? "111111" : "000000";
         var (auth, _) = NewAuth();
         for (var i = 0; i < _otp.MaxAttempts; i++)
-            Assert.Equal(VerifyStatus.Invalid, (await auth.VerifyOtpAsync(Phone, wrong, null, null)).Status);
+            Assert.Equal(VerifyStatus.Invalid, (await auth.LoginAsync(Phone, wrong, UserRole.Buyer, null, null)).Status);
 
         // even the right code no longer works
-        Assert.Equal(VerifyStatus.TooManyAttempts, (await auth.VerifyOtpAsync(Phone, _sms.LastCode, null, null)).Status);
+        Assert.Equal(VerifyStatus.TooManyAttempts, (await auth.LoginAsync(Phone, _sms.LastCode, UserRole.Buyer, null, null)).Status);
     }
 
     [Fact]
     public async Task Verify_without_a_requested_code_is_invalid()
     {
         var (auth, _) = NewAuth();
-        Assert.Equal(VerifyStatus.Invalid, (await auth.VerifyOtpAsync(Phone, "123456", null, null)).Status);
+        Assert.Equal(VerifyStatus.Invalid, (await auth.LoginAsync(Phone, "123456", UserRole.Buyer, null, null)).Status);
     }
 
     [Fact]
@@ -176,7 +323,7 @@ public sealed class AuthServiceTests
         Assert.Null(await auth.RefreshAsync(session.RefreshToken));
 
         await RequestCode();
-        Assert.Equal(VerifyStatus.Blocked, (await auth.VerifyOtpAsync(Phone, _sms.LastCode, null, null)).Status);
+        Assert.Equal(VerifyStatus.Blocked, (await auth.LoginAsync(Phone, _sms.LastCode, UserRole.Buyer, null, null)).Status);
     }
 
     // ---- refresh tokens
@@ -247,7 +394,7 @@ public sealed class AuthServiceTests
         var session = await Login();
         var jwt = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(session.AccessToken);
         Assert.Equal(session.User.Id.ToString(), jwt.Subject);
-        Assert.Equal("Buyer", jwt.GetClaim("role").Value);
+        Assert.Equal(["Buyer"], RoleClaims(session));
         Assert.Equal(_time.GetUtcNow().UtcDateTime.AddSeconds(-_otp.ResendInterval.TotalSeconds - 1).AddMinutes(_jwt.AccessMinutes),
             jwt.ValidTo, TimeSpan.FromSeconds(1));
     }

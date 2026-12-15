@@ -150,7 +150,6 @@ Enum ticket_status {
 Table users {
   id uuid [pk]
   phone varchar(16) [unique, not null, note: 'Телефон в формате E.164, логин пользователя (US-001)']
-  role user_role [not null, default: 'BUYER']
   first_name varchar(100)
   last_name varchar(100)
   email varchar(256)
@@ -159,6 +158,19 @@ Table users {
   last_login_at timestamptz
 
   Note: 'Все пользователи платформы. Вход без пароля, только по SMS-коду (US-002)'
+}
+
+Table user_roles {
+  user_id uuid [not null]
+  role user_role [not null]
+  created_at timestamptz [not null, note: 'Когда пользователь получил роль']
+
+  indexes {
+    (user_id, role) [pk]
+    role
+  }
+
+  Note: 'Роли пользователя. Один телефон = одна учётная запись с любым набором ролей (например, покупатель и курьер). Каждое приложение входит со своей ролью'
 }
 
 Table otp_codes {
@@ -225,6 +237,7 @@ Table device_tokens {
   Note: 'Устройства для push-уведомлений'
 }
 
+Ref: user_roles.user_id > users.id
 Ref: refresh_tokens.user_id > users.id
 Ref: user_addresses.user_id > users.id
 Ref: user_addresses.label_id > address_labels.id

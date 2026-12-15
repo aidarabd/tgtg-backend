@@ -4,11 +4,19 @@ namespace TooGoodToGo.Identity.Contracts;
 
 // Auth
 public record RequestOtpDto(string? Phone);
-public record VerifyOtpDto(string? Phone, string? Code, string? DeviceId, string? DeviceName);
+/// <param name="Role">The role of the app logging in: Buyer, Seller or Courier (by name or number).</param>
+public record VerifyOtpDto(string? Phone, string? Code, UserRole? Role, string? DeviceId, string? DeviceName);
 public record RefreshDto(string? RefreshToken);
 
+/// <param name="Role">Buyer, Seller or Courier; by name ("Courier") or by number (4).</param>
+public record RegisterDto(
+    string? Phone, string? Code, UserRole? Role,
+    string? FirstName, string? LastName, string? Email,
+    string? DeviceId, string? DeviceName);
+
 // Profile
-public record ProfileDto(Guid Id, string Phone, UserRole Role, string? FirstName, string? LastName, string? Email);
+public record ProfileDto(
+    Guid Id, string Phone, IReadOnlyList<UserRole> Roles, string? FirstName, string? LastName, string? Email);
 public record UpdateProfileDto(string? FirstName, string? LastName, string? Email);
 
 // Push devices

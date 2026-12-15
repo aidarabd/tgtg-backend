@@ -35,8 +35,14 @@ public sealed class SmsOptions
 {
     public const string Section = "Sms";
 
-    /// <summary>"Console" (logs the message, development) or "Nikita".</summary>
+    /// <summary>
+    /// "Console" (logs the message, development), "Mock" (sends nothing, every code is <see cref="MockCode"/>;
+    /// for test servers until Nikita is approved) or "Nikita".
+    /// </summary>
     public string Provider { get; set; } = "Console";
+
+    /// <summary>The code every login accepts when Provider is "Mock". Digits, Otp:CodeLength long.</summary>
+    public string MockCode { get; set; } = "123456";
 
     public NikitaOptions Nikita { get; set; } = new();
 }

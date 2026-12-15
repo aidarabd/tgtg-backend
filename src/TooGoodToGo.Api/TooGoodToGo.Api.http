@@ -2,17 +2,25 @@
 @accessToken = paste-access-token
 @refreshToken = paste-refresh-token
 
-### 1. Request SMS code (in Development the code is written to the API log)
+### 1. Request SMS code (Sms:Provider=Console: code in the API log; Mock: always Sms:MockCode, 123456)
 POST {{host}}/api/auth/otp/request
 Content-Type: application/json
 
 { "phone": "+996555123456" }
 
-### 2. Verify code -> tokens
+### 2a. Log in with the app's role -> tokens.
+# 404 "user_not_found" / "role_not_registered": go to 2b with the same code
 POST {{host}}/api/auth/otp/verify
 Content-Type: application/json
 
-{ "phone": "+996555123456", "code": "123456", "deviceId": "dev-1", "deviceName": "Pixel 8" }
+{ "phone": "+996555123456", "code": "123456", "role": "Buyer", "deviceId": "dev-1", "deviceName": "Pixel 8" }
+
+### 2b. Register -> 201 + tokens. role: Buyer | Seller | Courier (or 0 | 1 | 4).
+# A phone that already has an account gets the role added to it.
+POST {{host}}/api/auth/register
+Content-Type: application/json
+
+{ "phone": "+996555123456", "code": "123456", "role": "Buyer", "firstName": "Aidar", "lastName": "A", "deviceId": "dev-1", "deviceName": "Pixel 8" }
 
 ### 3. Refresh (rotates the refresh token)
 POST {{host}}/api/auth/refresh

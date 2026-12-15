@@ -8,6 +8,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
     public const string Schema = "identity";
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<UserRoleAssignment> UserRoles => Set<UserRoleAssignment>();
     public DbSet<OtpCode> OtpCodes => Set<OtpCode>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<UserAddress> UserAddresses => Set<UserAddress>();
@@ -28,10 +29,18 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             e.HasKey(x => x.Id);
             e.Property(x => x.Phone).HasMaxLength(16).IsRequired();
             e.HasIndex(x => x.Phone).IsUnique();
-            e.Property(x => x.Role).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.FirstName).HasMaxLength(100);
             e.Property(x => x.LastName).HasMaxLength(100);
             e.Property(x => x.Email).HasMaxLength(256);
+        });
+
+        b.Entity<UserRoleAssignment>(e =>
+        {
+            e.ToTable("user_roles");
+            e.HasKey(x => new { x.UserId, x.Role });
+            e.Property(x => x.Role).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.Role); // "all couriers", "all sellers" for the admin
+            e.HasOne(x => x.User).WithMany(u => u.Roles).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<OtpCode>(e =>

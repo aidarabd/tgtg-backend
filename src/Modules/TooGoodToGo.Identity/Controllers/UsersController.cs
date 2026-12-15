@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,23 +14,20 @@ public class UsersController(IdentityDbContext db, TimeProvider clock) : ApiCont
     [HttpGet]
     public async Task<IActionResult> GetMe(CancellationToken ct)
     {
-        var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == CurrentUserId, ct);
+        var u = await db.Users.AsNoTracking().Include(x => x.Roles).FirstOrDefaultAsync(x => x.Id == CurrentUserId, ct);
         return u is null ? Unauthorized() : Ok(ToDto(u));
     }
 
     [HttpPatch]
     public async Task<IActionResult> UpdateMe(UpdateProfileDto dto, CancellationToken ct)
     {
-        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == CurrentUserId, ct);
+        var u = await db.Users.Include(x => x.Roles).FirstOrDefaultAsync(x => x.Id == CurrentUserId, ct);
         if (u is null) return Unauthorized();
 
         var first = Clean(dto.FirstName);
         var last = Clean(dto.LastName);
         var email = Clean(dto.Email);
-        if (first is { Length: > 100 } || last is { Length: > 100 })
-            return Fail(400, "invalid_name", "Name is longer than 100 characters");
-        if (email is not null && (email.Length > 256 || !IsEmail(email)))
-            return Fail(400, "invalid_email", "Email is invalid");
+        if (ValidateProfile(first, last, email) is { } error) return error;
 
         u.FirstName = first;
         u.LastName = last;
@@ -74,8 +70,5 @@ public class UsersController(IdentityDbContext db, TimeProvider clock) : ApiCont
         return NoContent();
     }
 
-    private static ProfileDto ToDto(User u) => new(u.Id, u.Phone, u.Role, u.FirstName, u.LastName, u.Email);
-
-    private static bool IsEmail(string s) =>
-        MailAddress.TryCreate(s, out var m) && m.Address == s && s.Contains('.', StringComparison.Ordinal);
+    private static ProfileDto ToDto(User u) => new(u.Id, u.Phone, u.RoleList(), u.FirstName, u.LastName, u.Email);
 }

@@ -25,11 +25,12 @@ public sealed class TokenService(IOptions<JwtOptions> options, TimeProvider cloc
             IssuedAt = now.UtcDateTime,
             NotBefore = now.UtcDateTime,
             Expires = expires.UtcDateTime,
+            // One "role" claim per role (an array in the JWT); needs user.Roles loaded.
             Subject = new ClaimsIdentity(
             [
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-                new Claim("role", user.Role.ToString()),
                 new Claim("phone", user.Phone),
+                ..user.RoleList().Select(r => new Claim("role", r.ToString())),
             ]),
             SigningCredentials = new SigningCredentials(
                 new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_o.Secret)),

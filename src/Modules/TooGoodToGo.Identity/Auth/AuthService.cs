@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TooGoodToGo.Identity.Domain;
 using TooGoodToGo.Identity.Persistence;
 
 namespace TooGoodToGo.Identity.Auth;
 
-public sealed record UserDto(Guid Id, string Phone, string Role, string? FirstName, string? LastName, string? Email);
+public sealed record UserDto(
+    Guid Id, string Phone, IReadOnlyList<UserRole> Roles, string? FirstName, string? LastName, string? Email);
 
 public sealed record AuthResponse(
     string AccessToken,
@@ -14,44 +16,102 @@ public sealed record AuthResponse(
     bool IsNewUser,
     UserDto User);
 
-public enum VerifyStatus { Success, Invalid, Expired, TooManyAttempts, Blocked }
+public enum VerifyStatus
+{
+    Success, Invalid, Expired, TooManyAttempts, Blocked,
+    UserNotFound, RoleNotRegistered, AlreadyRegistered, RoleNotAllowed,
+}
 
 public sealed record VerifyOutcome(VerifyStatus Status, AuthResponse? Response = null);
 
+/// <param name="Phone">Already normalized E.164 number.</param>
+public sealed record RegisterRequest(
+    string Phone, string Code, UserRole Role,
+    string? FirstName, string? LastName, string? Email,
+    string? DeviceId, string? DeviceName);
+
+/// <summary>
+/// One account per phone, with any number of roles. Each app logs in with its own role
+/// (buyer app: Buyer, courier app: Courier, seller web: Seller); registering in another app adds that role.
+/// </summary>
 public sealed class AuthService(IdentityDbContext db, OtpService otp, TokenService tokens, TimeProvider clock)
 {
-    public async Task<VerifyOutcome> VerifyOtpAsync(
-        string phone, string code, string? deviceId, string? deviceName, CancellationToken ct = default)
+    /// <summary>
+    /// Roles a person can pick when signing up. SellerStaff is added by a seller, Admin by another admin.
+    /// </summary>
+    public static readonly IReadOnlySet<UserRole> SelfRegisterRoles =
+        new HashSet<UserRole> { UserRole.Buyer, UserRole.Seller, UserRole.Courier };
+
+    /// <summary>
+    /// Logs in a user who has <paramref name="role"/>. When the phone has no account (UserNotFound) or not this role
+    /// (RoleNotRegistered) the code stays valid, so the app can show sign-up and pass the same code to
+    /// <see cref="RegisterAsync"/>.
+    /// </summary>
+    public async Task<VerifyOutcome> LoginAsync(
+        string phone, string code, UserRole role, string? deviceId, string? deviceName, CancellationToken ct = default)
     {
-        var result = await otp.VerifyAsync(phone, code, ct);
-        if (result != OtpVerifyResult.Success)
-        {
-            return new(result switch
-            {
-                OtpVerifyResult.Expired => VerifyStatus.Expired,
-                OtpVerifyResult.TooManyAttempts => VerifyStatus.TooManyAttempts,
-                _ => VerifyStatus.Invalid,
-            });
-        }
+        var user = await db.Users.Include(x => x.Roles).FirstOrDefaultAsync(x => x.Phone == phone, ct);
+        var canLogIn = user is not null && user.HasRole(role);
+
+        // The code is checked first, so whether a phone is registered cannot be learned without a valid code.
+        var result = await otp.VerifyAsync(phone, code, consume: canLogIn, ct);
+        if (result != OtpVerifyResult.Success) return new(ToStatus(result));
+
+        if (user is null) return new(VerifyStatus.UserNotFound);
+        if (user.IsBlocked) return new(VerifyStatus.Blocked);
+        if (!canLogIn) return new(VerifyStatus.RoleNotRegistered);
+
+        user.LastLoginAt = clock.GetUtcNow();
+        return new(VerifyStatus.Success, await IssueAsync(user, false, deviceId, deviceName, ct));
+    }
+
+    /// <summary>
+    /// Creates an account with the chosen role, or adds the role to the existing account of this phone
+    /// (profile fields fill only what is still empty). Logs the user in.
+    /// </summary>
+    public async Task<VerifyOutcome> RegisterAsync(RegisterRequest req, CancellationToken ct = default)
+    {
+        if (!SelfRegisterRoles.Contains(req.Role)) return new(VerifyStatus.RoleNotAllowed);
+
+        var user = await db.Users.Include(x => x.Roles).FirstOrDefaultAsync(x => x.Phone == req.Phone, ct);
+        var hasRole = user is not null && user.HasRole(req.Role);
+
+        // Already registered with this role: keep the code, the app will log in with it.
+        var result = await otp.VerifyAsync(req.Phone, req.Code, consume: !hasRole, ct);
+        if (result != OtpVerifyResult.Success) return new(ToStatus(result));
+        if (hasRole) return new(VerifyStatus.AlreadyRegistered);
+        if (user is { IsBlocked: true }) return new(VerifyStatus.Blocked);
 
         var now = clock.GetUtcNow();
-        var user = await db.Users.FirstOrDefaultAsync(x => x.Phone == phone, ct);
         var isNew = user is null;
-
         if (user is null)
         {
-            user = new User { Phone = phone, CreatedAt = now };
+            user = new User { Phone = req.Phone, CreatedAt = now };
             db.Users.Add(user);
         }
-        else if (user.IsBlocked)
-        {
-            return new(VerifyStatus.Blocked);
-        }
 
+        user.FirstName ??= req.FirstName;
+        user.LastName ??= req.LastName;
+        user.Email ??= req.Email;
         user.LastLoginAt = now;
-        var response = await IssueAsync(user, isNew, deviceId, deviceName, ct);
-        return new(VerifyStatus.Success, response);
+        user.Roles.Add(new UserRoleAssignment { UserId = user.Id, Role = req.Role, CreatedAt = now });
+
+        try
+        {
+            return new(VerifyStatus.Success, await IssueAsync(user, isNew, req.DeviceId, req.DeviceName, ct));
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return new(VerifyStatus.AlreadyRegistered); // the same phone or role registered in a parallel request
+        }
     }
+
+    private static VerifyStatus ToStatus(OtpVerifyResult result) => result switch
+    {
+        OtpVerifyResult.Expired => VerifyStatus.Expired,
+        OtpVerifyResult.TooManyAttempts => VerifyStatus.TooManyAttempts,
+        _ => VerifyStatus.Invalid,
+    };
 
     /// <summary>Rotates a refresh token. Returns null if it is unknown, expired, revoked or reused.</summary>
     public async Task<AuthResponse?> RefreshAsync(string refreshToken, CancellationToken ct = default)
@@ -59,7 +119,7 @@ public sealed class AuthService(IdentityDbContext db, OtpService otp, TokenServi
         var now = clock.GetUtcNow();
         var hash = TokenService.HashRefreshToken(refreshToken);
 
-        var stored = await db.RefreshTokens.Include(x => x.User).FirstOrDefaultAsync(x => x.TokenHash == hash, ct);
+        var stored = await db.RefreshTokens.Include(x => x.User).ThenInclude(u => u.Roles).FirstOrDefaultAsync(x => x.TokenHash == hash, ct);
         if (stored is null) return null;
 
         if (stored.RevokedAt is not null)
@@ -104,6 +164,6 @@ public sealed class AuthService(IdentityDbContext db, OtpService otp, TokenServi
         await db.SaveChangesAsync(ct);
 
         return new AuthResponse(access, accessExpires, plain, entity.ExpiresAt, isNew,
-            new UserDto(user.Id, user.Phone, user.Role.ToString(), user.FirstName, user.LastName, user.Email));
+            new UserDto(user.Id, user.Phone, user.RoleList(), user.FirstName, user.LastName, user.Email));
     }
 }

@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 
@@ -18,4 +19,17 @@ public abstract class ApiControllerBase : ControllerBase
     }
 
     protected static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    /// <summary>Checks cleaned profile fields; returns the error response, or null when they are valid.</summary>
+    protected ObjectResult? ValidateProfile(string? firstName, string? lastName, string? email)
+    {
+        if (firstName is { Length: > 100 } || lastName is { Length: > 100 })
+            return Fail(400, "invalid_name", "Name is longer than 100 characters");
+        if (email is not null && (email.Length > 256 || !IsEmail(email)))
+            return Fail(400, "invalid_email", "Email is invalid");
+        return null;
+    }
+
+    private static bool IsEmail(string s) =>
+        MailAddress.TryCreate(s, out var m) && m.Address == s && s.Contains('.', StringComparison.Ordinal);
 }

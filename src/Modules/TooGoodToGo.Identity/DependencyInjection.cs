@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using TooGoodToGo.Identity.Auth;
@@ -16,7 +17,8 @@ namespace TooGoodToGo.Identity;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddIdentityModule(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddIdentityModule(
+        this IServiceCollection services, IConfiguration config, IHostEnvironment env)
     {
         services.AddDbContext<IdentityDbContext>(o =>
             o.UseNpgsql(config.GetConnectionString("Default"),
@@ -35,10 +37,30 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
 
         var provider = config[$"{SmsOptions.Section}:Provider"] ?? "Console";
+        var mock = provider.Equals("Mock", StringComparison.OrdinalIgnoreCase);
+        var fixedCode = config[$"{OtpOptions.Section}:FixedCode"];
+
+        // A fixed code lets anyone log in to any account: never on the real server.
+        if (env.IsProduction() && (mock || !string.IsNullOrEmpty(fixedCode)))
+            throw new InvalidOperationException(
+                "Sms:Provider=Mock and Otp:FixedCode are not allowed in Production. " +
+                "Use them only with ASPNETCORE_ENVIRONMENT=Staging or Development.");
+
         if (provider.Equals("Nikita", StringComparison.OrdinalIgnoreCase))
             services.AddHttpClient<ISmsSender, NikitaSmsSender>(c => c.Timeout = TimeSpan.FromSeconds(10));
+        else if (mock)
+        {
+            services.AddScoped<ISmsSender, MockSmsSender>();
+            services.AddOptions<OtpOptions>()
+                .Configure<IOptions<SmsOptions>>((otp, sms) => otp.FixedCode = sms.Value.MockCode);
+        }
         else
             services.AddScoped<ISmsSender, ConsoleSmsSender>();
+
+        services.AddOptions<OtpOptions>()
+            .Validate(o => string.IsNullOrEmpty(o.FixedCode)
+                           || (o.FixedCode.Length == o.CodeLength && o.FixedCode.All(char.IsAsciiDigit)),
+                "Otp:FixedCode / Sms:MockCode must be digits, Otp:CodeLength long.");
 
         services.AddScoped<OtpService>();
         services.AddSingleton<TokenService>();

@@ -70,7 +70,12 @@ public sealed class OtpService(
         return new(OtpRequestResult.Sent, (int)_o.ResendInterval.TotalSeconds);
     }
 
-    public async Task<OtpVerifyResult> VerifyAsync(string phone, string code, CancellationToken ct = default)
+    /// <param name="consume">
+    /// False checks the code but leaves it valid: login uses it for an unknown phone,
+    /// so the app can pass the same code on to registration.
+    /// </param>
+    public async Task<OtpVerifyResult> VerifyAsync(
+        string phone, string code, bool consume = true, CancellationToken ct = default)
     {
         var now = clock.GetUtcNow();
 
@@ -89,7 +94,7 @@ public sealed class OtpService(
             Encoding.UTF8.GetBytes(otp.CodeHash),
             Encoding.UTF8.GetBytes(Hash(phone, code)));
 
-        if (matches) otp.ConsumedAt = now;
+        if (matches && consume) otp.ConsumedAt = now;
         await db.SaveChangesAsync(ct);
 
         return matches ? OtpVerifyResult.Success : OtpVerifyResult.Invalid;

@@ -222,11 +222,6 @@ namespace TooGoodToGo.Identity.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
-                    b.Property<string>("Role")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
-
                     b.HasKey("Id");
 
                     b.HasIndex("Phone")
@@ -283,6 +278,25 @@ namespace TooGoodToGo.Identity.Persistence.Migrations
                     b.ToTable("user_addresses", "identity");
                 });
 
+            modelBuilder.Entity("TooGoodToGo.Identity.Domain.UserRoleAssignment", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "Role");
+
+                    b.HasIndex("Role");
+
+                    b.ToTable("user_roles", "identity");
+                });
+
             modelBuilder.Entity("TooGoodToGo.Identity.Domain.DeviceToken", b =>
                 {
                     b.HasOne("TooGoodToGo.Identity.Domain.User", "User")
@@ -323,6 +337,17 @@ namespace TooGoodToGo.Identity.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("TooGoodToGo.Identity.Domain.UserRoleAssignment", b =>
+                {
+                    b.HasOne("TooGoodToGo.Identity.Domain.User", "User")
+                        .WithMany("Roles")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TooGoodToGo.Identity.Domain.User", b =>
                 {
                     b.Navigation("Addresses");
@@ -330,6 +355,8 @@ namespace TooGoodToGo.Identity.Persistence.Migrations
                     b.Navigation("DeviceTokens");
 
                     b.Navigation("RefreshTokens");
+
+                    b.Navigation("Roles");
                 });
 #pragma warning restore 612, 618
         }

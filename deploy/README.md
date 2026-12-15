@@ -76,6 +76,7 @@ openssl rand -hex 32   # JWT_SECRET
 openssl rand -hex 24   # OTP_SECRET
 ```
 Остальное можно оставить как есть: `SMS_PROVIDER=Console` значит, что коды пишутся в лог, а не отправляются.
+Для тестового сервера удобнее `APP_ENVIRONMENT=Staging` и `SMS_PROVIDER=Mock`: SMS не отправляются, а подходит код из `SMS_MOCK_CODE` (по умолчанию `123456`). В `Production` режим `Mock` запрещён: приложение не запустится.
 
 ### Установка PostgreSQL (на сервере)
 ```bash

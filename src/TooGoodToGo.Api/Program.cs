@@ -6,7 +6,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-builder.Services.AddIdentityModule(builder.Configuration);
+builder.Services.AddIdentityModule(builder.Configuration, builder.Environment);
 
 // Behind a reverse proxy (Caddy) the app must trust X-Forwarded-* to see the real client IP and https scheme.
 // Safe here because the API port is only reachable from the proxy inside the Docker network.
