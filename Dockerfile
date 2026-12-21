@@ -6,6 +6,7 @@ WORKDIR /src
 COPY global.json ./
 COPY src/TooGoodToGo.Api/TooGoodToGo.Api.csproj src/TooGoodToGo.Api/
 COPY src/Modules/TooGoodToGo.Identity/TooGoodToGo.Identity.csproj src/Modules/TooGoodToGo.Identity/
+COPY src/Modules/TooGoodToGo.Partners/TooGoodToGo.Partners.csproj src/Modules/TooGoodToGo.Partners/
 RUN dotnet restore src/TooGoodToGo.Api/TooGoodToGo.Api.csproj
 
 COPY src/ src/

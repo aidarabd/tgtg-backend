@@ -247,14 +247,19 @@ Ref: device_tokens.user_id > users.id
 
 Table partners {
   id uuid [pk]
-  owner_user_id uuid [not null]
-  legal_name varchar(256) [not null]
+  owner_user_id uuid [unique, not null, note: 'Пользователь с ролью SELLER; один партнёр на владельца']
+  legal_name varchar(256) [not null, note: 'Состав заявки не утверждён бизнесом (см. открытые вопросы)']
   tax_id varchar(64)
   status partner_status [not null, default: 'PENDING']
+  status_reason varchar(1000) [note: 'Причина отклонения или блокировки; видна продавцу']
   reviewed_by uuid [note: 'Администратор, рассмотревший заявку']
   reviewed_at timestamptz
-  rejection_reason text
   created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (status, created_at)
+  }
 
   Note: 'Партнёр (юр. лицо / бренд). Заявка на регистрацию и её рассмотрение администратором'
 }
@@ -271,9 +276,11 @@ Table stores {
   lng decimal(9,6) [not null]
   phone varchar(32)
   pickup_retention_minutes int [note: 'Срок хранения заказа при самовывозе, задаёт продавец (BR-021). Нужны min/max']
-  delivery_enabled boolean [not null, default: false, note: 'Включена ли доставка (US-075)']
-  self_delivery_fee decimal(12,2) [note: 'Стоимость доставки, если продавец доставляет сам (US-077)']
+  delivery_enabled boolean [not null, default: false, note: 'Включена ли доставка (US-075). Этап 2, в коде пока нет']
+  self_delivery_fee decimal(12,2) [note: 'Стоимость доставки, если продавец доставляет сам (US-077). Этап 2, в коде пока нет']
   is_active boolean [not null, default: true]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 
   indexes {
     (city, district)
@@ -285,8 +292,8 @@ Table stores {
 Table store_working_hours {
   id uuid [pk]
   store_id uuid [not null]
-  weekday smallint [not null, note: '1..7']
-  open_time time [not null]
+  weekday smallint [not null, note: '1..7 (пн..вс)']
+  open_time time [not null, note: 'open_time < close_time; ночь после полуночи - два интервала']
   close_time time [not null]
 
   Note: 'График работы заведения (US-018)'
@@ -295,14 +302,15 @@ Table store_working_hours {
 Table store_staff {
   id uuid [pk]
   store_id uuid [not null]
-  user_id uuid [not null]
-  role user_role [not null, note: 'SELLER или SELLER_STAFF']
+  user_id uuid [not null, note: 'Пользователь с ролью SELLER_STAFF']
+  created_at timestamptz [not null]
 
   indexes {
     (store_id, user_id) [unique]
+    user_id
   }
 
-  Note: 'Сотрудники и владельцы, привязанные к торговой точке'
+  Note: 'Сотрудники торговой точки. Владелец (partners.owner_user_id) управляет всеми точками и здесь не указывается'
 }
 
 Table couriers {

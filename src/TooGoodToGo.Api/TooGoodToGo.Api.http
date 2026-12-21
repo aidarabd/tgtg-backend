@@ -66,3 +66,55 @@ Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
 { "platform": "Android", "pushToken": "fcm-token" }
+
+### ---- Partners (seller web app: token of a user with role Seller)
+@sellerToken = paste-seller-access-token
+@adminToken = paste-admin-access-token
+@storeId = paste-store-id
+@partnerId = paste-partner-id
+
+### Apply as a partner
+POST {{host}}/api/partners/me
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "legalName": "ОсОО Нан", "taxId": "01234567890123" }
+
+### Create a store (can be done before approval)
+POST {{host}}/api/partners/me/stores
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "name": "Нан на Чуй", "address": "пр. Чуй, 1", "city": "Бишкек", "district": "Первомайский", "lat": 42.8746, "lng": 74.5698, "phone": "+996 312 123456", "pickupRetentionMinutes": 120 }
+
+### Opening hours: replaces the whole week
+PUT {{host}}/api/partners/me/stores/{{storeId}}/working-hours
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+[ { "weekday": 1, "open": "09:00", "close": "13:00" }, { "weekday": 1, "open": "14:00", "close": "20:00" } ]
+
+### Add an employee by phone (they log in with role SellerStaff)
+POST {{host}}/api/partners/me/stores/{{storeId}}/staff
+Authorization: Bearer {{sellerToken}}
+Content-Type: application/json
+
+{ "phone": "+996555000002" }
+
+### Admin: applications waiting for review (admins come from Identity:AdminPhones)
+GET {{host}}/api/admin/partners?status=Pending
+Authorization: Bearer {{adminToken}}
+
+###
+POST {{host}}/api/admin/partners/{{partnerId}}/approve
+Authorization: Bearer {{adminToken}}
+
+###
+POST {{host}}/api/admin/partners/{{partnerId}}/reject
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "reason": "Нет ИНН" }
+
+### A store as buyers see it (no sign-in)
+GET {{host}}/api/stores/{{storeId}}

@@ -4,8 +4,10 @@
   </Folder>
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/TooGoodToGo.Identity/TooGoodToGo.Identity.csproj" />
+    <Project Path="src/Modules/TooGoodToGo.Partners/TooGoodToGo.Partners.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TooGoodToGo.Identity.Tests/TooGoodToGo.Identity.Tests.csproj" />
+    <Project Path="tests/TooGoodToGo.Partners.Tests/TooGoodToGo.Partners.Tests.csproj" />
   </Folder>
 </Solution>

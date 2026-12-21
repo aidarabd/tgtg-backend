@@ -12,6 +12,7 @@ using TooGoodToGo.Identity.Auth;
 using TooGoodToGo.Identity.Configuration;
 using TooGoodToGo.Identity.Persistence;
 using TooGoodToGo.Identity.Sms;
+using TooGoodToGo.Identity.Users;
 
 namespace TooGoodToGo.Identity;
 
@@ -65,6 +66,9 @@ public static class DependencyInjection
         services.AddScoped<OtpService>();
         services.AddSingleton<TokenService>();
         services.AddScoped<AuthService>();
+        services.AddScoped<UserAccounts>();
+        services.AddScoped<AdminSeeder>();
+        AdminSeeder.ParsePhones(config[AdminSeeder.Key]); // a typo in the admin list fails the start-up, not a login
 
         // Controllers of this module are picked up by the host's MVC; enums go over the wire as strings.
         services.AddControllers()
@@ -96,5 +100,12 @@ public static class DependencyInjection
     {
         using var scope = app.ApplicationServices.CreateScope();
         await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().Database.MigrateAsync();
+    }
+
+    /// <summary>Gives the Admin role to the phones in Identity:AdminPhones. Safe to run on every start.</summary>
+    public static async Task SeedIdentityAsync(this IApplicationBuilder app)
+    {
+        using var scope = app.ApplicationServices.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AdminSeeder>().SeedAsync();
     }
 }

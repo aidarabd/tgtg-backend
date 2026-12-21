@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Modules\TooGoodToGo.Identity\TooGoodToGo.Identity.csproj" />
+    <ProjectReference Include="..\Modules\TooGoodToGo.Partners\TooGoodToGo.Partners.csproj" />
   </ItemGroup>
 
 </Project>

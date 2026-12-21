@@ -22,6 +22,7 @@ services:
       Sms__Nikita__Password: ${NIKITA_PASSWORD:-}
       Sms__Nikita__Sender: ${NIKITA_SENDER:-}
       Sms__Nikita__Test: ${NIKITA_TEST:-true}
+      Identity__AdminPhones: ${ADMIN_PHONES:-}
       Database__MigrateOnStartup: "true"
       OpenApi__Enabled: ${OPENAPI_ENABLED:-false}
     healthcheck:
