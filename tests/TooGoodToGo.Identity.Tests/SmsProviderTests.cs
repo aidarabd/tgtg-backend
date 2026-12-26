@@ -55,11 +55,24 @@ public sealed class SmsProviderTests
     [Fact]
     public void Console_provider_keeps_random_codes()
     {
-        using var sp = Build(Environments.Development);
+        using var sp = Build(Environments.Development, ("Sms:Provider", "Console"));
         using var scope = sp.CreateScope();
 
         Assert.IsType<ConsoleSmsSender>(scope.ServiceProvider.GetRequiredService<ISmsSender>());
         Assert.Null(sp.GetRequiredService<IOptions<OtpOptions>>().Value.FixedCode);
+    }
+
+    [Theory]
+    [InlineData("Development", typeof(MockSmsSender))]
+    [InlineData("Staging", typeof(MockSmsSender))]
+    [InlineData("Production", typeof(ConsoleSmsSender))]
+    [InlineData("Other", typeof(ConsoleSmsSender))]
+    public void Empty_provider_follows_the_environment(string environment, Type expected)
+    {
+        using var sp = Build(environment, ("Sms:Provider", ""));
+        using var scope = sp.CreateScope();
+
+        Assert.IsType(expected, scope.ServiceProvider.GetRequiredService<ISmsSender>());
     }
 
     [Theory]

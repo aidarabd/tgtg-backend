@@ -16,7 +16,7 @@ services:
       ConnectionStrings__Default: Host=${DB_HOST:-host.docker.internal};Port=5432;Database=toogoodtogo;Username=toogoodtogo;Password=${DB_PASSWORD:?set DB_PASSWORD in deploy/.env}
       Jwt__Secret: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
       Otp__Secret: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
-      Sms__Provider: ${SMS_PROVIDER:-Console}
+      Sms__Provider: ${SMS_PROVIDER:-}
       Sms__MockCode: ${SMS_MOCK_CODE:-123456}
       Sms__Nikita__Login: ${NIKITA_LOGIN:-}
       Sms__Nikita__Password: ${NIKITA_PASSWORD:-}

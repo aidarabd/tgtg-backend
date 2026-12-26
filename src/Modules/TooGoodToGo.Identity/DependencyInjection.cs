@@ -37,7 +37,10 @@ public static class DependencyInjection
 
         services.AddSingleton(TimeProvider.System);
 
-        var provider = config[$"{SmsOptions.Section}:Provider"] ?? "Console";
+        // Not set (or empty, as docker compose passes it): test environments get the mock, anything else the log.
+        var provider = config[$"{SmsOptions.Section}:Provider"];
+        if (string.IsNullOrWhiteSpace(provider))
+            provider = env.IsDevelopment() || env.IsStaging() ? "Mock" : "Console";
         var mock = provider.Equals("Mock", StringComparison.OrdinalIgnoreCase);
         var fixedCode = config[$"{OtpOptions.Section}:FixedCode"];
 

@@ -75,8 +75,8 @@ openssl rand -hex 24   # DB_PASSWORD
 openssl rand -hex 32   # JWT_SECRET
 openssl rand -hex 24   # OTP_SECRET
 ```
-Остальное можно оставить как есть: `SMS_PROVIDER=Console` значит, что коды пишутся в лог, а не отправляются.
-Для тестового сервера удобнее `APP_ENVIRONMENT=Staging` и `SMS_PROVIDER=Mock`: SMS не отправляются, а подходит код из `SMS_MOCK_CODE` (по умолчанию `123456`). В `Production` режим `Mock` запрещён: приложение не запустится.
+Остальное можно оставить как есть. Пустой `SMS_PROVIDER` выбирается по `APP_ENVIRONMENT`: в `Production` это `Console` (коды пишутся в лог, а не отправляются), в `Staging` - `Mock`.
+Для тестового сервера достаточно `APP_ENVIRONMENT=Staging`: SMS не отправляются, а подходит код из `SMS_MOCK_CODE` (по умолчанию `123456`). В `Production` режим `Mock` запрещён: приложение не запустится.
 
 ### Установка PostgreSQL (на сервере)
 ```bash
@@ -109,7 +109,7 @@ docker compose -f deploy/docker-compose.prod.yml ps
 curl -i http://<IP-адрес>/
 ```
 Проверка здоровья (приложение + база): `curl -i http://<IP-адрес>/health` должен вернуть **200 Healthy**.
-Ответ **404** на `/` тоже нормален (адреса `/` в API нет). Ответ **502** значит, что Caddy жив, а api не запустился: смотрите логи ниже. Модуль входа уже работает: `POST http://<IP-адрес>/api/auth/otp/request` с телом `{"phone":"+996555123456"}`. При `SMS_PROVIDER=Console` код смотрите в логах api (`docker compose ... logs api`). Миграции базы применяются автоматически при старте.
+Ответ **404** на `/` тоже нормален (адреса `/` в API нет). Ответ **502** значит, что Caddy жив, а api не запустился: смотрите логи ниже. Модуль входа уже работает: `POST http://<IP-адрес>/api/auth/otp/request` с телом `{"phone":"+996555123456"}`. В режиме `Console` код смотрите в логах api (`docker compose ... logs api`). Миграции базы применяются автоматически при старте.
 
 Логи, если что-то не так:
 ```bash

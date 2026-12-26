@@ -38,8 +38,9 @@ public sealed class SmsOptions
     /// <summary>
     /// "Console" (logs the message, development), "Mock" (sends nothing, every code is <see cref="MockCode"/>;
     /// for test servers until Nikita is approved) or "Nikita".
+    /// Empty: "Mock" in Development and Staging, "Console" elsewhere (see DependencyInjection).
     /// </summary>
-    public string Provider { get; set; } = "Console";
+    public string Provider { get; set; } = "";
 
     /// <summary>The code every login accepts when Provider is "Mock". Digits, Otp:CodeLength long.</summary>
     public string MockCode { get; set; } = "123456";
