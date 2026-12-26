@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build, test, check migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore TooGoodToGo.slnx
+
+      - name: Build
+        run: dotnet build TooGoodToGo.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test TooGoodToGo.slnx -c Release --no-build --logger trx --results-directory TestResults
+
+      # Fails when an entity or mapping changed without `dotnet ef migrations add`.
+      - name: Check for missing migrations
+        run: |
+          dotnet tool install --global dotnet-ef --version "10.*"
+          for ctx in Identity Partners; do
+            echo "::group::$ctx"
+            dotnet ef migrations has-pending-model-changes \
+              --project "src/Modules/TooGoodToGo.$ctx" \
+              --startup-project src/TooGoodToGo.Api \
+              --context "${ctx}DbContext" \
+              --configuration Release --no-build
+            echo "::endgroup::"
+          done
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults

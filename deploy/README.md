@@ -117,7 +117,23 @@ docker compose -f deploy/docker-compose.prod.yml logs --tail=100 api
 ```
 
 ## Обновление после изменений в коде
-Повторите шаг 6 (rsync) и шаг 8 (`up -d --build`). Данные базы хранятся в PostgreSQL на сервере (`/var/lib/postgresql`), Docker их не трогает.
+Обычно вручную ничего делать не нужно: push в ветку `staging` разворачивается автоматически (см. «CI/CD» ниже).
+Вручную: повторите шаг 6 (rsync) и шаг 8 (`up -d --build`). Данные базы хранятся в PostgreSQL на сервере (`/var/lib/postgresql`), Docker их не трогает.
+Миграции базы применяет само приложение при старте (`Database__MigrateOnStartup: "true"` в `docker-compose.prod.yml`).
+
+## CI/CD (GitHub Actions)
+- `.github/workflows/ci.yml` — на каждый push в `staging`/`main` и каждый pull request: сборка, тесты, проверка, что после изменения моделей не забыта миграция (`dotnet ef migrations has-pending-model-changes`).
+- `.github/workflows/deploy.yml` — после успешного CI для push в `staging` (или вручную: Actions → Deploy staging → Run workflow) подключается к серверу по SSH и запускает `/usr/local/bin/tgtg-deploy <commit>` (копия — `deploy/tgtg-deploy.sh`): обновляет `/opt/tgtg` до проверенного коммита, пересобирает контейнеры, ждёт статус healthy. Затем workflow проверяет `/health`.
+- Деплой не запустится, если в `/opt/tgtg` на сервере есть локальные изменения (`git status`) — правки делаются через git, а не на сервере.
+
+Настройка (один раз):
+1. Отдельный ключ для GitHub Actions: `ssh-keygen -t ed25519 -N "" -C github-actions-deploy@tgtg-backend -f tgtg_deploy_key`.
+2. На сервере скрипт: `install -m 755 deploy/tgtg-deploy.sh /usr/local/bin/tgtg-deploy`, а в `/root/.ssh/authorized_keys` — публичный ключ с ограничением, чтобы он мог запускать только этот скрипт:
+   `command="/usr/local/bin/tgtg-deploy",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA... github-actions-deploy@tgtg-backend`
+3. В GitHub: Settings → Secrets and variables → Actions → New repository secret:
+   - `DEPLOY_SSH_KEY` — содержимое приватного ключа `tgtg_deploy_key` целиком;
+   - `DEPLOY_KNOWN_HOSTS` — вывод `ssh-keyscan -t ed25519 <IP-адрес>` (сверьте отпечаток с `ssh-keygen -F <IP-адрес> -l` на своём компьютере).
+4. После добавления секретов удалите приватный ключ со своего компьютера.
 
 ## Бэкап базы
 ```bash
